@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com/firebasejs/; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://firestore.googleapis.com; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <title>Kvíz - ZŠ a MŠ Lípa nad Orlicí</title>
     <link rel="stylesheet" href="style.css">
 </head>
@@ -22,9 +24,9 @@
         <!-- přihlašovací obrazovka -->
         <section id="screen-login" class="screen">
             <h2>Vítej v kvízu!</h2>
-            <p>Zadej svoje jméno (přezdívku):</p>
-            <input type="text" id="username-input" placeholder="Vaše jméno" maxlength="20">
-            <button class="big-btn primary" onclick="app.login()">Pokračovat</button>
+            <p>Zadej svoji přezdívku. Nepiš celé jméno, žebříček vidí každý.</p>
+            <input type="text" id="username-input" placeholder="Přezdívka" maxlength="20">
+            <button class="big-btn primary" data-action="login">Pokračovat</button>
         </section>
 
         <!-- výběr sady otázek -->
@@ -40,7 +42,7 @@
             </div>
             <div id="question-container"></div>
             <div id="answers-container"></div>
-            <button id="next-btn" class="hidden" onclick="app.nextQuestion()">Další otázka</button>
+            <button id="next-btn" class="hidden" data-action="nextQuestion">Další otázka</button>
         </section>
 
         <!-- výsledek -->
@@ -50,13 +52,13 @@
                 <img id="result-gif" src="" alt="Výsledek" style="max-width: 250px; border-radius: 8px;">
             </div>
             <p id="result-text"></p>
-            <button class="big-btn primary" onclick="app.showSets()">Zkusit jinou sadu</button>
-            <button class="big-btn secondary" onclick="app.showLeaderboard()">Zobrazit žebříček</button>
+            <button class="big-btn primary" data-action="showSets">Zkusit jinou sadu</button>
+            <button class="big-btn secondary" data-action="showLeaderboard">Zobrazit žebříček</button>
         </section>
 
         <!-- žebříček -->
         <section id="screen-leaderboard" class="screen hidden">
-            <button class="back-btn" onclick="app.showSets()">← zpět do menu</button>
+            <button class="back-btn" data-action="showSets">← zpět do menu</button>
             <h2>🏆 Žebříček výsledků</h2>
             
             <!-- Taby pro žebříček -->
@@ -70,12 +72,12 @@
     </main>
 
     <!-- Ikona otazníku pro nápovědu (pouze na úvodní stránce) -->
-    <div id="help-icon" class="help-icon" onclick="app.openHelpModal()" title="Nápověda - prohlédni si otázky">?</div>
+    <div id="help-icon" class="help-icon" data-action="openHelpModal" title="Nápověda - prohlédni si otázky">?</div>
 
     <!-- Modal s nápovědou -->
     <div id="help-modal" class="help-modal hidden">
         <div class="help-modal-content">
-            <button class="help-modal-close" onclick="app.closeHelpModal()">✕</button>
+            <button class="help-modal-close" data-action="closeHelpModal">✕</button>
             <h2>Nápověda - Otázky v testu</h2>
             
             <!-- Taby pro sady otázek -->
@@ -89,8 +91,8 @@
     </div>
 
     <!-- Firebase SDK + konfigurace -->
-    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-firestore.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-app.js" integrity="sha384-pS3nELm5Q6Sy5tPp3wfIAwIHYdQSz76yq3mGhIdszqfgXbv9Cz2CJ97seWt93TKr" crossorigin="anonymous"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.8/firebase-firestore.js" integrity="sha384-tBOfYxP5XYxYd59UzB1NOFYUV6MpRrtloNWdRTXLI6f8gx7EbzfNh1iUfNmlJHoB" crossorigin="anonymous"></script>
     <script src="config.js"></script>
     <script src="script.js"></script>
 

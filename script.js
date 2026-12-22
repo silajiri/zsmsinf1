@@ -260,8 +260,7 @@ const app = {
                 name: app.user,
                 score: score,
                 total: total,
-                timestamp: firebase.firestore.FieldValue.serverTimestamp(),
-                wrongAnswers: app.wrongAnswers // uložit chybné odpovědi
+                timestamp: firebase.firestore.FieldValue.serverTimestamp()
             };
             if (app.currentSet) payload.set = app.currentSet;
             await db.collection('results').add(payload);
@@ -269,7 +268,52 @@ const app = {
         } catch (e) {
             console.error('Chyba při ukládání výsledku:', e);
         }
+        await app.saveMistakes();
     },
+
+    // Chyby se ukládají jen jako součty za celou sadu, bez jména žáka.
+    // V databázi nejsou texty, jen klíče otázky a odpovědi; texty se berou ze souborů data/*.json.
+    saveMistakes: async () => {
+        if (!db || !app.currentSet || app.wrongAnswers.length === 0) return;
+        const counts = {};
+        app.wrongAnswers.forEach(wrong => {
+            counts[app.mistakeKey(wrong.question, wrong.chosenAnswer)] = firebase.firestore.FieldValue.increment(1);
+        });
+        try {
+            await app.mistakesDoc(app.currentSet).set({ counts }, { merge: true });
+        } catch (e) {
+            console.warn('Statistiku chyb se nepodařilo uložit:', e);
+        }
+    },
+
+    mistakesDoc: (setName) => db.collection('mistakes').doc(encodeURIComponent(setName)),
+
+    mistakeKey: (question, answer) => {
+        let h = 5381;
+        for (const ch of `${question}|${answer}`) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0;
+        return 'k' + h.toString(36);
+    },
+
+    loadMistakes: async () => {
+        const mistakes = {};
+        await Promise.all(Object.keys(app.sets).map(async setName => {
+            try {
+                const snap = await app.mistakesDoc(setName).get();
+                mistakes[setName] = (snap.exists && snap.data().counts) || {};
+            } catch (e) {
+                console.warn('Statistiku chyb se nepodařilo načíst:', e);
+            }
+        }));
+        return mistakes;
+    },
+
+    // Ošetření textu před vložením do HTML
+    escapeHtml: (value) => String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;'),
 
     showLeaderboard: async () => {
         if (!db) {
@@ -287,18 +331,19 @@ const app = {
             const results = [];
             snapshot.forEach(doc => {
                 const data = doc.data();
+                const score = Number(data.score) || 0;
+                const total = Number(data.total) || 0;
                 results.push({
-                    name: data.name || 'Neznámý',
-                    score: data.score,
-                    total: data.total,
+                    name: String(data.name || 'Neznámý'),
+                    score,
+                    total,
                     set: data.set || '?',
-                    percentage: data.total > 0 ? (data.score / data.total) * 100 : 0,
-                    wrongAnswers: data.wrongAnswers || []
+                    percentage: total > 0 ? (score / total) * 100 : 0
                 });
             });
             
             // Vykreslit tabs pro žebříček
-            app.renderLeaderboardTabs(results);
+            app.renderLeaderboardTabs(results, await app.loadMistakes());
             
             app.showScreen('screen-leaderboard');
         } catch (e) {
@@ -352,13 +397,13 @@ const app = {
             
             questions.forEach((q, idx) => {
                 html += `<div class="help-question">
-                    <div class="help-question-text">${idx + 1}. ${q.question}</div>`;
+                    <div class="help-question-text">${idx + 1}. ${app.escapeHtml(q.question)}</div>`;
                 
                 // Vykreslení odpovědí
                 q.answers.forEach((answer, ansIdx) => {
                     const isCorrect = ansIdx === q.correct;
                     html += `<div class="help-answer ${isCorrect ? 'correct' : ''}">
-                        ${isCorrect ? '✓ ' : '• '}${answer}
+                        ${isCorrect ? '✓ ' : '• '}${app.escapeHtml(answer)}
                     </div>`;
                 });
                 
@@ -390,7 +435,7 @@ const app = {
         }
     },
 
-    renderLeaderboardTabs: (results) => {
+    renderLeaderboardTabs: (results, mistakes) => {
         const tabsButtons = document.getElementById('leaderboard-tabs-buttons');
         const tabsContent = document.getElementById('leaderboard-tabs-content');
         
@@ -417,13 +462,13 @@ const app = {
             tabsContent.appendChild(pane);
             
             // Vykreslit výsledky pro daný test
-            app.renderResultsTab(results, pane, setName);
+            app.renderResultsTab(results, pane, setName, mistakes[setName] || {});
             
             isFirst = false;
         });
     },
 
-    renderResultsTab: (results, container, setName) => {
+    renderResultsTab: (results, container, setName, counts) => {
         // Filtrovat výsledky pouze pro daný test
         const filteredResults = results.filter(r => r.set === setName);
         
@@ -454,7 +499,7 @@ const app = {
                 const row = document.createElement('tr');
                 row.innerHTML = `
                     <td>${position}</td>
-                    <td>${result.name}</td>
+                    <td>${app.escapeHtml(result.name)}</td>
                     <td>${result.score} / ${result.total}</td>
                     <td>${result.percentage.toFixed(0)}%</td>
                 `;
@@ -466,35 +511,25 @@ const app = {
         container.appendChild(table);
         
         // Přidat tabulku s nejčastějšími chybami pro tento set
-        app.renderMistakesTabForSet(filteredResults, container, setName);
+        app.renderMistakesTabForSet(counts, container, setName);
     },
 
-    renderMistakesTabForSet: (results, container, setName) => {
-        // Spočítat nejčastější chyby pouze pro tento set
+    renderMistakesTabForSet: (counts, container, setName) => {
+        // Spočítat nejčastější chyby pro tento set; klíče, které neodpovídají žádné otázce, se ignorují
         const mistakeCounts = {};
         
-        results.forEach(result => {
-            if (result.wrongAnswers && result.wrongAnswers.length > 0) {
-                result.wrongAnswers.forEach(wrong => {
-                    const key = wrong.question;
-                    if (!mistakeCounts[key]) {
-                        mistakeCounts[key] = {
-                            question: wrong.question,
-                            count: 0,
-                            examples: []
-                        };
-                    }
-                    mistakeCounts[key].count++;
-                    
-                    // Uložit příklady chybných odpovědí (max 2)
-                    if (mistakeCounts[key].examples.length < 2) {
-                        mistakeCounts[key].examples.push({
-                            chosen: wrong.chosenAnswer,
-                            correct: wrong.correctAnswer
-                        });
-                    }
-                });
-            }
+        app.sets[setName].forEach((q, idx) => {
+            const chosen = q.answers
+                .map(answer => ({ answer, count: Number(counts[app.mistakeKey(q.question, answer)]) || 0 }))
+                .filter(item => item.count > 0)
+                .sort((x, y) => y.count - x.count);
+            if (chosen.length === 0) return;
+            mistakeCounts[idx] = {
+                question: q.question,
+                count: chosen.reduce((sum, item) => sum + item.count, 0),
+                // Příklady nejčastějších chybných odpovědí (max 2)
+                examples: chosen.slice(0, 2).map(item => ({ chosen: item.answer, correct: q.answers[q.correct] }))
+            };
         });
         
         // Převést na pole a seřadit sestupně podle počtu chyb, vzít top 5
@@ -541,14 +576,14 @@ const app = {
             // Vytvořit příklady chybných odpovědí
             const examplesHtml = mistake.examples.map(example => 
                 `<div style="margin-bottom: 0.3rem; font-size: 0.9em;">
-                    <strong>Špatně:</strong> ${example.chosen}<br>
-                    <strong>Správně:</strong> ${example.correct}
+                    <strong>Špatně:</strong> ${app.escapeHtml(example.chosen)}<br>
+                    <strong>Správně:</strong> ${app.escapeHtml(example.correct)}
                 </div>`
             ).join('');
             
             row.innerHTML = `
                 <td>${position}</td>
-                <td title="${mistake.question}">${shortQuestion}</td>
+                <td title="${app.escapeHtml(mistake.question)}">${app.escapeHtml(shortQuestion)}</td>
                 <td>${mistake.count}</td>
                 <td>${examplesHtml || 'N/A'}</td>
             `;
@@ -580,5 +615,9 @@ const app = {
 
 // inicializace po načtení stránky
 window.addEventListener('DOMContentLoaded', async () => {
+    // Obsluha tlačítek z index.html (přímo v HTML ji nepovoluje Content-Security-Policy)
+    document.querySelectorAll('[data-action]').forEach(el => {
+        el.addEventListener('click', () => app[el.dataset.action]());
+    });
     await app.init();
 });
